@@ -1,4 +1,5 @@
 import html
+import inspect
 
 import frappe
 from frappe import _
@@ -22,7 +23,12 @@ class TeamsHDTicket(HDTicket):
         attachments: list[str] = [],
     ):
         if not self.is_teams_ticket:
-            return super().reply_via_agent(message, from_email, to, cc, bcc, attachments)
+            # Helpdesk versions differ in this signature (0.10 has no from_email/to),
+            # so pass by name and only what the installed Helpdesk accepts.
+            parent = super().reply_via_agent
+            args = dict(message=message, from_email=from_email, to=to, cc=cc, bcc=bcc, attachments=attachments or [])
+            accepted = inspect.signature(parent).parameters
+            return parent(**{k: v for k, v in args.items() if k in accepted})
         if not is_agent():
             frappe.throw(_("You are not permitted to reply as an agent"), frappe.PermissionError)
         if attachments:
