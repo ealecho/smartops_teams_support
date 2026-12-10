@@ -183,8 +183,9 @@ def message(team_id: str, channel_id: str, message_id: str):
     )
 
 
-def reply(team_id: str, channel_id: str, root_message_id: str, content: str, files: list | None = None):
-    """Post a reply in the thread. `files` are drive items from upload_to_channel, shown as attachments."""
+def reply(team_id: str, channel_id: str, root_message_id: str, content: str, files: list | None = None, mentions: list | None = None):
+    """Post a reply in the thread. `files` are drive items from upload_to_channel, shown as attachments.
+    `mentions` match <at id="n"> tags in the content; a mentioned person gets a Teams notification."""
     attachments = []
     for item in files or []:
         attachment_id = drive_item_guid(item)
@@ -195,6 +196,8 @@ def reply(team_id: str, channel_id: str, root_message_id: str, content: str, fil
     body = {"body": {"contentType": "html", "content": content}}
     if attachments:
         body["attachments"] = attachments
+    if mentions:
+        body["mentions"] = mentions
     return request(
         "POST",
         f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages/"

@@ -1,5 +1,6 @@
 import html
 import inspect
+import re
 
 import frappe
 from frappe import _
@@ -85,6 +86,15 @@ class TeamsHDTicket(HDTicket):
         return file_doc
 
 
+QUOTE_RE = re.compile(r"<blockquote\b.*?</blockquote>", re.IGNORECASE | re.DOTALL)
+
+
+def without_quotes(content: str) -> str:
+    """Helpdesk quotes the message an agent replies to. The Teams thread already shows that message,
+    and Teams would get the quote as plain text run into the reply, so it is left out."""
+    return QUOTE_RE.sub("", content or "")
+
+
 def send_to_teams(link_name: str):
     link = frappe.get_doc(LINK_DOCTYPE, link_name)
     if link.status == "Sent":
@@ -93,7 +103,7 @@ def send_to_teams(link_name: str):
     agent_name = frappe.db.get_value("User", communication.sender, "full_name") or communication.sender
     content = (
         f"<p><strong>Support – {html.escape(agent_name)}</strong></p>"
-        f"<p>{safe_html(communication.content)}</p>"
+        f"<p>{safe_html(without_quotes(communication.content))}</p>"
     )
     try:
         uploaded = []

@@ -151,7 +151,46 @@ def received_communication(ticket: str, message: dict, message_author: dict, sub
     ).insert(ignore_permissions=True).name
 
 
-def create_root(mapping, message: dict, settings_doc):
+def response_time_text(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes} minutes"
+    hours = minutes / 60
+    return f"{hours:g} hour" + ("" if hours == 1 else "s")
+
+
+def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
+    """Confirm in the Teams thread that the post is now a ticket, so the person adds follow-ups in the thread.
+    Posted as the connected account, whose posts the sync ignores. It is not a Helpdesk message: the ticket stays
+    Open and the first-response clock keeps running until an agent replies."""
+    if frappe.conf.get("smartops_teams_no_ticket_confirmation"):
+        return
+    ticket = frappe.get_doc("HD Ticket", ticket_name)
+    seconds = ticket.sla and frappe.db.get_value(
+        "HD Service Level Priority", {"parent": ticket.sla, "priority": ticket.priority}, "response_time"
+    )
+    who = f'<at id="0">{html.escape(user_name)}</at>' if user_id else html.escape(user_name)
+    content = (
+        f"<p>{who}, thanks. Your request is now support ticket <strong>#{ticket.name}</strong>: {html.escape(ticket.subject)}</p>"
+        + (f"<p>We aim to reply within {response_time_text(seconds)} of support time.</p>" if seconds else "")
+        + "<p>To add details or screenshots, <strong>reply in this thread</strong>. A new post starts a new ticket.</p>"
+    )
+    mentions = None
+    if user_id:
+        mentions = [
+            {
+                "id": 0,
+                "mentionText": user_name,
+                "mentioned": {"user": {"id": user_id, "displayName": user_name, "userIdentityType": "aadUser"}},
+            }
+        ]
+    try:
+        graph.reply(ticket.teams_team_id, ticket.teams_channel_id, ticket.teams_root_message_id, content, mentions=mentions)
+    except requests.RequestException as exc:
+        graph.log_microsoft_error(f"Teams ticket confirmation failed: ticket {ticket.name}", exc)
+
+
+def create_root(mapping, message: dict, settings_doc, confirm: bool = True):
     existing = message_link(mapping.team_id, mapping.channel_id, message["id"])
     if existing:
         return existing
@@ -173,7 +212,7 @@ def create_root(mapping, message: dict, settings_doc):
     ).insert(ignore_permissions=True)
     # Helpdesk shows a ticket's messages, not its description: the post is the ticket's first message.
     communication = received_communication(ticket.name, message, message_author, ticket.subject)
-    return frappe.get_doc(
+    link = frappe.get_doc(
         {
             "doctype": LINK_DOCTYPE,
             "team_id": mapping.team_id,
@@ -186,12 +225,24 @@ def create_root(mapping, message: dict, settings_doc):
             "status": "Sent",
         }
     ).insert(ignore_permissions=True)
+    if confirm:
+        sender = (message.get("from") or {}).get("user") or {}
+        frappe.enqueue(
+            "smartops_teams_support.sync.acknowledge",
+            queue="short",
+            enqueue_after_commit=True,
+            ticket_name=ticket.name,
+            user_id=sender.get("id"),
+            user_name=message_author["name"],
+        )
+    return link
 
 
 def create_reply(mapping, message: dict, root_message_id: str, settings_doc):
     root = root_link(mapping.team_id, mapping.channel_id, root_message_id)
     if not root:
-        create_root(mapping, graph.message(mapping.team_id, mapping.channel_id, root_message_id), settings_doc)
+        # an older thread the sync never saw: make its ticket, but do not post a confirmation into old history
+        create_root(mapping, graph.message(mapping.team_id, mapping.channel_id, root_message_id), settings_doc, confirm=False)
         root = root_link(mapping.team_id, mapping.channel_id, root_message_id)
     message_author = author(message, settings_doc.fallback_requester)
     communication = received_communication(root.ticket, message, message_author, "Teams reply")
