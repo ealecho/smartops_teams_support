@@ -31,6 +31,25 @@ def safe_html(value: str) -> str:
     return html.escape(text_content(value))
 
 
+TEAMS_TAGS = {
+    "p", "br", "div", "strong", "b", "em", "i", "u", "s", "strike", "ul", "ol", "li", "a", "blockquote",
+    "code", "pre", "h1", "h2", "h3", "table", "thead", "tbody", "tr", "th", "td",
+}
+
+
+def teams_html(value: str) -> str:
+    """An agent's Helpdesk reply as Teams message HTML: paragraphs, line breaks, bold, lists, links and quotes
+    kept; everything else (images, styles, scripts) dropped. Plain text keeps its line breaks."""
+    import bleach
+
+    value = value or ""
+    if "<" not in value:
+        return html.escape(value).replace("\n", "<br>")
+    return bleach.clean(
+        value, tags=TEAMS_TAGS, attributes={"a": ["href"]}, protocols=["http", "https", "mailto"], strip=True
+    ).strip()
+
+
 def parse_resource(resource: str):
     match = RESOURCE_RE.search(resource or "")
     if not match:

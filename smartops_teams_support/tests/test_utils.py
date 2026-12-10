@@ -38,3 +38,28 @@ class TestUtils(TestCase):
         self.assertLessEqual(len(ticket_subject({"body": {"content": karly}})), 80)
         self.assertEqual(ticket_subject({"subject": "LMS 8.6 video broken", "body": {"content": karly}}), "LMS 8.6 video broken")
         self.assertEqual(ticket_subject({"body": {"content": ""}}), "Teams support request")
+
+
+class TestTeamsHtml(TestCase):
+    def test_reply_keeps_formatting_and_quote(self):
+        from smartops_teams_support.utils import teams_html
+
+        quoted = ('<blockquote><p>Hi again Karly,</p><p>See <a href="https://x.org/8-2">8-2</a></p></blockquote>'
+                  '<p>Please <strong>confirm</strong>.</p><ul><li>one</li></ul>')
+        self.assertEqual(teams_html(quoted), quoted)
+
+    def test_reply_drops_unsafe_parts(self):
+        from smartops_teams_support.utils import teams_html
+
+        out = teams_html('<p style="color:red" onclick="x()">Hi<img src="/files/a.png"><script>alert(1)</script></p>'
+                         '<a href="javascript:x()">bad</a>')
+        self.assertNotIn("style", out)
+        self.assertNotIn("onclick", out)
+        self.assertNotIn("<img", out)
+        self.assertNotIn("<script", out)
+        self.assertNotIn("javascript", out)
+
+    def test_plain_text_keeps_lines(self):
+        from smartops_teams_support.utils import teams_html
+
+        self.assertEqual(teams_html("a & b\nnext"), "a &amp; b<br>next")

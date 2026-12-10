@@ -14,6 +14,12 @@ override_doctype_class = {
     "HD Ticket": "smartops_teams_support.ticket.TeamsHDTicket",
 }
 
+# Helpdesk screens get date-times with their time zone (see helpdesk_times.py)
+override_whitelisted_methods = {
+    "helpdesk.helpdesk.doctype.hd_ticket.api.get_one": "smartops_teams_support.helpdesk_times.get_one",
+    "helpdesk.extends.client.get_list": "smartops_teams_support.helpdesk_times.get_list",
+}
+
 scheduler_events = {
     "cron": {"*/30 * * * *": ["smartops_teams_support.graph.ensure_subscriptions"]},
 }
