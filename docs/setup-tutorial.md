@@ -57,6 +57,7 @@ Under **API permissions → Microsoft Graph → Delegated permissions**, add:
 
 - `ChannelMessage.Read.All`
 - `ChannelMessage.Send`
+- `Files.ReadWrite.All` (copy files between Teams and Helpdesk)
 - `Channel.ReadBasic.All`
 - `Team.ReadBasic.All`
 - `User.ReadBasic.All`
@@ -168,4 +169,6 @@ This is intentional. Outbound Helpdesk replies are posted through that account, 
 
 ## 9. Supported scope
 
-The current version supports new text/HTML channel posts, thread replies, message edits, and public agent replies. It does not import history or synchronize attachments, reactions, Adaptive Cards, deletions, or Helpdesk status changes.
+The current version supports new text/HTML channel posts, thread replies, message edits, and public agent replies, with screenshots and files both ways (up to 25 MB each). It does not import history or synchronize reactions, Adaptive Cards, deletions, or Helpdesk status changes.
+
+After upgrading to the version with file sharing, add the delegated `Files.ReadWrite.All` permission to the app registration and click **Connect Microsoft Account** once so the new permission is granted. Do not press Save on the settings page afterwards.

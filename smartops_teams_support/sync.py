@@ -1,4 +1,6 @@
 import html
+import re
+
 import frappe
 import requests
 
@@ -59,12 +61,94 @@ def author(message: dict, fallback: str):
     }
 
 
-def rendered_message(message: dict, message_author: dict):
+IMAGE_SRC_RE = re.compile(r"<img\b[^>]*\bsrc=\"([^\"]+)\"", re.IGNORECASE)
+FILES_BLOCK_RE = re.compile(r'<div class="teams-files">.*?</div>', re.DOTALL)
+
+
+def rendered_message(message: dict, message_author: dict, files_block: str = ""):
     content = safe_html(message.get("body", {}).get("content", ""))
     result = f"<p><strong>{html.escape(message_author['name'])}</strong> via Microsoft Teams</p><p>{content}</p>"
+    result += files_block
     if message.get("webUrl"):
         result += f'<p><a href="{html.escape(message["webUrl"], quote=True)}">Open thread in Teams</a></p>'
     return result
+
+
+def image_extension(data: bytes) -> str:
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:4] == b"GIF8":
+        return "gif"
+    return "png"
+
+
+def save_file(file_name: str, content: bytes, ticket: str):
+    # On the ticket, not the message: every agent can open a ticket's files.
+    return frappe.get_doc(
+        {
+            "doctype": "File",
+            "file_name": file_name,
+            "content": content,
+            "is_private": 1,
+            "attached_to_doctype": "HD Ticket",
+            "attached_to_name": ticket,
+        }
+    ).insert(ignore_permissions=True)
+
+
+def copy_files(message: dict, ticket: str) -> str:
+    """Copy screenshots pasted in a Teams message, and files attached to it, onto the ticket.
+    Returns the part of the message that shows them (screenshots inline, files as links,
+    and what could not be copied)."""
+    shown, failed = [], []
+    body = message.get("body", {}).get("content", "") or ""
+    images = [html.unescape(src) for src in IMAGE_SRC_RE.findall(body) if "/hostedContents/" in src]
+    for number, url in enumerate(images, start=1):
+        try:
+            data = graph.hosted_content(url)
+            f = save_file(f"screenshot-{number}.{image_extension(data)}", data, ticket)
+            shown.append(f'<p><img src="{html.escape(f.file_url, quote=True)}" style="max-width:100%"></p>')
+        except Exception as exc:
+            graph.log_microsoft_error("Teams screenshot could not be copied", exc)
+            failed.append(f"screenshot {number}")
+    for attachment in message.get("attachments") or []:
+        if attachment.get("contentType") != "reference" or not attachment.get("contentUrl"):
+            continue  # quoted messages, cards: nothing to copy
+        try:
+            name, data = graph.shared_file(attachment["contentUrl"])
+            f = save_file(name or attachment.get("name") or "file", data, ticket)
+            shown.append(
+                f'<p>Attached: <a href="{html.escape(f.file_url, quote=True)}" target="_blank">'
+                f"{html.escape(f.file_name)}</a></p>"
+            )
+        except Exception as exc:
+            graph.log_microsoft_error("Teams file could not be copied", exc)
+            failed.append(attachment.get("name") or "a file")
+    if failed:
+        shown.append(
+            "<p><em>Could not be copied from Teams: "
+            + html.escape(", ".join(failed))
+            + ". Ask the sender to email it to the support desk.</em></p>"
+        )
+    return f'<div class="teams-files">{"".join(shown)}</div>' if shown else ""
+
+
+def received_communication(ticket: str, message: dict, message_author: dict, subject: str) -> str:
+    """The Teams message as a received message on the ticket, with its screenshots and files."""
+    return frappe.get_doc(
+        {
+            "doctype": "Communication",
+            "communication_type": "Communication",
+            "communication_medium": "Chat",
+            "sent_or_received": "Received",
+            "subject": subject,
+            "sender": message_author["email"],
+            "content": rendered_message(message, message_author, copy_files(message, ticket)),
+            "status": "Linked",
+            "reference_doctype": "HD Ticket",
+            "reference_name": ticket,
+        }
+    ).insert(ignore_permissions=True).name
 
 
 def create_root(mapping, message: dict, settings_doc):
@@ -87,6 +171,8 @@ def create_root(mapping, message: dict, settings_doc):
             "teams_thread_url": message.get("webUrl"),
         }
     ).insert(ignore_permissions=True)
+    # Helpdesk shows a ticket's messages, not its description: the post is the ticket's first message.
+    communication = received_communication(ticket.name, message, message_author, ticket.subject)
     return frappe.get_doc(
         {
             "doctype": LINK_DOCTYPE,
@@ -95,6 +181,7 @@ def create_root(mapping, message: dict, settings_doc):
             "message_id": message["id"],
             "root_message_id": message["id"],
             "ticket": ticket.name,
+            "communication": communication,
             "direction": "Inbound",
             "status": "Sent",
         }
@@ -107,20 +194,7 @@ def create_reply(mapping, message: dict, root_message_id: str, settings_doc):
         create_root(mapping, graph.message(mapping.team_id, mapping.channel_id, root_message_id), settings_doc)
         root = root_link(mapping.team_id, mapping.channel_id, root_message_id)
     message_author = author(message, settings_doc.fallback_requester)
-    communication = frappe.get_doc(
-        {
-            "doctype": "Communication",
-            "communication_type": "Communication",
-            "communication_medium": "Chat",
-            "sent_or_received": "Received",
-            "subject": "Teams reply",
-            "sender": message_author["email"],
-            "content": rendered_message(message, message_author),
-            "status": "Linked",
-            "reference_doctype": "HD Ticket",
-            "reference_name": root.ticket,
-        }
-    ).insert(ignore_permissions=True)
+    communication = received_communication(root.ticket, message, message_author, "Teams reply")
     frappe.get_doc(
         {
             "doctype": LINK_DOCTYPE,
@@ -129,7 +203,7 @@ def create_reply(mapping, message: dict, root_message_id: str, settings_doc):
             "message_id": message["id"],
             "root_message_id": root_message_id,
             "ticket": root.ticket,
-            "communication": communication.name,
+            "communication": communication,
             "direction": "Inbound",
             "status": "Sent",
         }
@@ -137,10 +211,13 @@ def create_reply(mapping, message: dict, root_message_id: str, settings_doc):
 
 
 def update_message(link, message: dict, settings_doc):
-    content = rendered_message(message, author(message, settings_doc.fallback_requester))
+    # An edit changes the text; screenshots and files already copied stay.
+    old = frappe.db.get_value("Communication", link.communication, "content") if link.communication else ""
+    kept = FILES_BLOCK_RE.search(old or "")
+    content = rendered_message(message, author(message, settings_doc.fallback_requester), kept.group(0) if kept else "")
     if link.communication:
         frappe.db.set_value("Communication", link.communication, "content", content)
-    elif link.message_id == link.root_message_id:
+    if link.message_id == link.root_message_id:
         frappe.db.set_value(
             "HD Ticket",
             link.ticket,

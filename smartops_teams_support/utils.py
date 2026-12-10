@@ -40,5 +40,9 @@ def parse_resource(resource: str):
 
 
 def ticket_subject(message: dict) -> str:
-    value = text_content(message.get("subject") or message.get("body", {}).get("content", ""))
-    return (value[:117] + "...") if len(value) > 120 else (value or "Teams support request")
+    """The post's Subject line if the sender filled it in, otherwise its first sentence, at most 80 characters."""
+    value = text_content(message.get("subject") or "")
+    if not value:
+        body = text_content(message.get("body", {}).get("content", ""))
+        value = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0]
+    return (value[:77].rstrip() + "...") if len(value) > 80 else (value or "Teams support request")

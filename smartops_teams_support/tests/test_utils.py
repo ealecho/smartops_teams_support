@@ -28,4 +28,13 @@ class TestUtils(TestCase):
         self.assertEqual(safe_html("<p>Hello <b>& welcome</b></p>"), "Hello &amp; welcome")
 
     def test_subject_is_bounded(self):
-        self.assertEqual(len(ticket_subject({"body": {"content": "x" * 200}})), 120)
+        self.assertEqual(len(ticket_subject({"body": {"content": "x" * 200}})), 80)
+
+    def test_subject_is_first_sentence_or_teams_subject(self):
+        karly = ("<p>Just looking at the expense management LMS and the videos in 8.4 are aimed at the finance team. "
+                 "There is no note about when end users can stop watching.</p>")
+        self.assertEqual(ticket_subject({"body": {"content": "<p>Cannot submit my claim. It says budget code.</p>"}}), "Cannot submit my claim.")
+        self.assertTrue(ticket_subject({"body": {"content": karly}}).endswith("..."))
+        self.assertLessEqual(len(ticket_subject({"body": {"content": karly}})), 80)
+        self.assertEqual(ticket_subject({"subject": "LMS 8.6 video broken", "body": {"content": karly}}), "LMS 8.6 video broken")
+        self.assertEqual(ticket_subject({"body": {"content": ""}}), "Teams support request")

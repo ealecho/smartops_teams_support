@@ -28,6 +28,7 @@ Add these delegated Microsoft Graph permissions and grant admin consent:
 
 - `ChannelMessage.Read.All`
 - `ChannelMessage.Send`
+- `Files.ReadWrite.All` (copy files between Teams and Helpdesk)
 - `User.ReadBasic.All`
 - `Team.ReadBasic.All`
 - `Channel.ReadBasic.All`
@@ -47,4 +48,4 @@ Connecting is normally a one-time step; the stored refresh token maintains acces
 
 ## Scope
 
-V1 synchronizes new text/HTML threads, replies, and edits. It does not import history or synchronize attachments, reactions, cards, deletions, or ticket status.
+It synchronizes new text/HTML threads, replies, and edits. Screenshots pasted in Teams and files attached in Teams (up to 25 MB each) are copied onto the ticket as private files; files an agent attaches to a reply are put in the channel's Files folder and posted in the thread. It does not import history or synchronize reactions, cards, deletions, or ticket status.
