@@ -2,6 +2,7 @@ import html
 import inspect
 
 import frappe
+import requests
 from frappe import _
 from helpdesk.helpdesk.doctype.hd_ticket.hd_ticket import HDTicket
 from helpdesk.utils import is_agent
@@ -85,7 +86,22 @@ class TeamsHDTicket(HDTicket):
         return file_doc
 
 
+INLINE_IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif"}
+INLINE_IMAGE_MAX_SIZE = 3 * 1024 * 1024
+
+
+def not_attached_note(names: list[str]) -> str:
+    return (
+        "<p><em>Not attached here: " + html.escape(", ".join(names)) + ". Support will send it another way.</em></p>"
+        if names
+        else ""
+    )
+
+
 def send_to_teams(link_name: str):
+    """Post an agent's reply in the Teams thread. Screenshots go inside the message; other files go to the
+    channel's Files. A file that cannot go (no permission, too large) never stops the text: the reply says
+    what is missing and the agent gets a note on the ticket."""
     link = frappe.get_doc(LINK_DOCTYPE, link_name)
     if link.status == "Sent":
         return
@@ -96,7 +112,7 @@ def send_to_teams(link_name: str):
         + teams_html(communication.content)
     )
     try:
-        uploaded = []
+        images, image_names, uploaded, missed = [], [], [], []
         for f in frappe.get_all(
             "File",
             filters={"attached_to_doctype": "Communication", "attached_to_name": communication.name},
@@ -105,12 +121,41 @@ def send_to_teams(link_name: str):
         ):
             file_doc = frappe.get_doc("File", f)
             data = file_doc.get_content()
-            uploaded.append(
-                graph.upload_to_channel(
-                    link.team_id, link.channel_id, file_doc.file_name, data.encode() if isinstance(data, str) else data
-                )
+            data = data.encode() if isinstance(data, str) else data
+            image_type = INLINE_IMAGE_TYPES.get((file_doc.file_name or "").rsplit(".", 1)[-1].lower())
+            if image_type and len(data) <= INLINE_IMAGE_MAX_SIZE and not frappe.conf.get("smartops_teams_no_inline_images"):
+                images.append((data, image_type))
+                image_names.append(file_doc.file_name)
+                continue
+            try:
+                uploaded.append(graph.upload_to_channel(link.team_id, link.channel_id, file_doc.file_name, data))
+            except Exception as exc:
+                graph.log_microsoft_error(f"Teams file could not be attached: ticket {link.ticket}", exc)
+                missed.append(file_doc.file_name)
+        try:
+            response = graph.reply(
+                link.team_id, link.channel_id, link.root_message_id, content + not_attached_note(missed), uploaded,
+                images=images,
             )
-        response = graph.reply(link.team_id, link.channel_id, link.root_message_id, content, uploaded)
+        except requests.HTTPError as exc:
+            if not images:
+                raise
+            graph.log_microsoft_error(f"Teams screenshots could not be shown: ticket {link.ticket}", exc)
+            missed += image_names
+            response = graph.reply(
+                link.team_id, link.channel_id, link.root_message_id, content + not_attached_note(missed), uploaded
+            )
+        if missed:
+            frappe.get_doc(
+                {
+                    "doctype": "HD Ticket Comment",
+                    "reference_ticket": link.ticket,
+                    "commented_by": "Administrator",
+                    "content": _("Reply sent to Microsoft Teams without: {0}. Send these another way.").format(
+                        html.escape(", ".join(missed))
+                    ),
+                }
+            ).insert(ignore_permissions=True)
         frappe.db.set_value(
             LINK_DOCTYPE,
             link.name,

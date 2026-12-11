@@ -183,9 +183,28 @@ def message(team_id: str, channel_id: str, message_id: str):
     )
 
 
-def reply(team_id: str, channel_id: str, root_message_id: str, content: str, files: list | None = None, mentions: list | None = None):
+def reply(
+    team_id: str,
+    channel_id: str,
+    root_message_id: str,
+    content: str,
+    files: list | None = None,
+    mentions: list | None = None,
+    images: list | None = None,
+):
     """Post a reply in the thread. `files` are drive items from upload_to_channel, shown as attachments.
-    `mentions` match <at id="n"> tags in the content; a mentioned person gets a Teams notification."""
+    `mentions` match <at id="n"> tags in the content; a mentioned person gets a Teams notification.
+    `images` are (bytes, content type) pairs shown inside the message, as a picture pasted in Teams is."""
+    hosted = []
+    for number, (data, content_type) in enumerate(images or [], start=1):
+        content += f'<p><img src="../hostedContents/{number}/$value" style="max-width:100%"></p>'
+        hosted.append(
+            {
+                "@microsoft.graph.temporaryId": str(number),
+                "contentBytes": base64.b64encode(data).decode(),
+                "contentType": content_type,
+            }
+        )
     attachments = []
     for item in files or []:
         attachment_id = drive_item_guid(item)
@@ -196,6 +215,8 @@ def reply(team_id: str, channel_id: str, root_message_id: str, content: str, fil
     body = {"body": {"contentType": "html", "content": content}}
     if attachments:
         body["attachments"] = attachments
+    if hosted:
+        body["hostedContents"] = hosted
     if mentions:
         body["mentions"] = mentions
     return request(
