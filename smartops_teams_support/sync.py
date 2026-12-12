@@ -5,7 +5,7 @@ import frappe
 import requests
 
 from smartops_teams_support import graph
-from smartops_teams_support.utils import parse_resource, safe_html, ticket_subject
+from smartops_teams_support.utils import parse_resource, response_time_text, safe_html, ticket_subject
 
 LINK_DOCTYPE = "SmartOps Teams Message Link"
 SETTINGS_DOCTYPE = "SmartOps Teams Support Settings"
@@ -151,14 +151,6 @@ def received_communication(ticket: str, message: dict, message_author: dict, sub
     ).insert(ignore_permissions=True).name
 
 
-def response_time_text(seconds: float) -> str:
-    minutes = int(seconds // 60)
-    if minutes < 60:
-        return f"{minutes} minutes"
-    hours = minutes / 60
-    return f"{hours:g} hour" + ("" if hours == 1 else "s")
-
-
 def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
     """Confirm in the Teams thread that the post is now a ticket, so the person adds follow-ups in the thread.
     Posted as the connected account, whose posts the sync ignores. It is not a Helpdesk message: the ticket stays
@@ -169,10 +161,14 @@ def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
     seconds = ticket.sla and frappe.db.get_value(
         "HD Service Level Priority", {"parent": ticket.sla, "priority": ticket.priority}, "response_time"
     )
+    day = ticket.sla and frappe.db.get_value(
+        "HD Service Day", {"parent": ticket.sla, "parenttype": "HD Service Level Agreement"}, ["start_time", "end_time"]
+    )
+    day_seconds = (frappe.utils.to_timedelta(day[1]) - frappe.utils.to_timedelta(day[0])).total_seconds() if day else 0
     who = f'<at id="0">{html.escape(user_name)}</at>' if user_id else html.escape(user_name)
     content = (
         f"<p>{who}, thanks. Your request is now support ticket <strong>#{ticket.name}</strong>: {html.escape(ticket.subject)}</p>"
-        + (f"<p>We aim to reply within {response_time_text(seconds)} of support time.</p>" if seconds else "")
+        + (f"<p>We aim to reply within {response_time_text(seconds, day_seconds)}.</p>" if seconds else "")
         + "<p>To add details or screenshots, <strong>reply in this thread</strong>. A new post starts a new ticket.</p>"
     )
     mentions = None

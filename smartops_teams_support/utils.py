@@ -65,3 +65,15 @@ def ticket_subject(message: dict) -> str:
         body = text_content(message.get("body", {}).get("content", ""))
         value = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0]
     return (value[:77].rstrip() + "...") if len(value) > 80 else (value or "Teams support request")
+
+
+def response_time_text(seconds: float, day_seconds: float = 0) -> str:
+    """Helpdesk target as people say it: whole support days as working days, otherwise working hours or minutes."""
+    if day_seconds and seconds >= day_seconds and seconds % day_seconds == 0:
+        days = int(seconds // day_seconds)
+        return f"{days} working day" + ("" if days == 1 else "s")
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes} minutes"
+    hours = minutes / 60
+    return f"{hours:g} working hour" + ("" if hours == 1 else "s")

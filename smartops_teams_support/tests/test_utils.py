@@ -3,6 +3,7 @@ from unittest import TestCase
 
 from smartops_teams_support.utils import (
     parse_resource,
+    response_time_text,
     safe_html,
     subscription_expiration,
     ticket_subject,
@@ -63,3 +64,13 @@ class TestTeamsHtml(TestCase):
         from smartops_teams_support.utils import teams_html
 
         self.assertEqual(teams_html("a & b\nnext"), "a &amp; b<br>next")
+
+    def test_response_target_in_working_days_or_hours(self):
+        day = 10 * 3600
+        self.assertEqual(response_time_text(3600, day), "1 working hour")
+        self.assertEqual(response_time_text(4 * 3600, day), "4 working hours")
+        self.assertEqual(response_time_text(day, day), "1 working day")
+        self.assertEqual(response_time_text(2 * day, day), "2 working days")
+        self.assertEqual(response_time_text(1800, day), "30 minutes")
+        self.assertEqual(response_time_text(12 * 3600, day), "12 working hours")
+        self.assertEqual(response_time_text(8 * 3600), "8 working hours")
