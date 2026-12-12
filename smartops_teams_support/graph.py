@@ -227,6 +227,16 @@ def reply(
     )
 
 
+def post_message(team_id: str, channel_id: str, content: str, mentions: list | None = None):
+    """Start a new thread in the channel, as the connected account (whose posts the sync ignores)."""
+    body = {"body": {"contentType": "html", "content": content}}
+    if mentions:
+        body["mentions"] = mentions
+    return request(
+        "POST", f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages", json=body
+    )
+
+
 def drive_item_guid(item: dict) -> str:
     """Teams wants the drive item's GUID, found in its eTag: "{GUID},1"."""
     match = re.search(r"\{([0-9A-Fa-f-]{36})\}", item.get("eTag") or "")

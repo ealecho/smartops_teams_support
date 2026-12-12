@@ -1,0 +1,6 @@
+/* Help menu off: ERPNext adds page links to its public manual there, which confused staff.
+   SmartOps Support and New support request are in the user menu instead. */
+.navbar .dropdown-help,
+.navbar .vertical-bar:has(+ .dropdown-help) {
+	display: none !important;
+}

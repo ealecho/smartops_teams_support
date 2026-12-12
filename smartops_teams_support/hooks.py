@@ -10,6 +10,13 @@ required_apps = ["helpdesk"]
 after_install = "smartops_teams_support.setup.install"
 after_migrate = "smartops_teams_support.setup.install"
 
+# Help menu hidden: ERPNext's page links (docs.erpnext.com) confused staff; SmartOps Support is in the user menu
+app_include_css = "/assets/smartops_teams_support/css/desk.css"
+
+doc_events = {
+    "HD Ticket": {"after_insert": "smartops_teams_support.sync.on_ticket_insert"},
+}
+
 override_doctype_class = {
     "HD Ticket": "smartops_teams_support.ticket.TeamsHDTicket",
 }

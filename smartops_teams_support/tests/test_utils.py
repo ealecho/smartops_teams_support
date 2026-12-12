@@ -39,6 +39,8 @@ class TestUtils(TestCase):
         self.assertLessEqual(len(ticket_subject({"body": {"content": karly}})), 80)
         self.assertEqual(ticket_subject({"subject": "LMS 8.6 video broken", "body": {"content": karly}}), "LMS 8.6 video broken")
         self.assertEqual(ticket_subject({"body": {"content": ""}}), "Teams support request")
+        form = "<p>Requested by: a@b.org</p><p>Type: Question</p><p>Cannot approve the claim. It is stuck.</p><p>Area: Expenses</p>"
+        self.assertEqual(ticket_subject({"body": {"content": form}}), "Cannot approve the claim.")
 
 
 class TestTeamsHtml(TestCase):
@@ -74,3 +76,38 @@ class TestTeamsHtml(TestCase):
         self.assertEqual(response_time_text(1800, day), "30 minutes")
         self.assertEqual(response_time_text(12 * 3600, day), "12 working hours")
         self.assertEqual(response_time_text(8 * 3600), "8 working hours")
+
+
+class TestRequestFields(TestCase):
+    TYPES = ["Access or login (P2)", "Critical - work stopped (P1)", "Question - how do I (P4)", "Unspecified"]
+    AREAS = ["Leave and HR", "Expenses and advances", "Payroll", "Login and access", "Other"]
+    COUNTRIES = ["Uganda", "Zambia", "Ghana", "UK / Global"]
+
+    def fields(self, text):
+        from smartops_teams_support.utils import request_fields
+
+        return request_fields(text, self.TYPES, self.AREAS, self.COUNTRIES)
+
+    def test_form_lines_win(self):
+        text = "Type: Access or login (P2)\nArea: Payroll\nCountry: zambia\nDocument: HR-LAP-2026-00123\nI cannot open my payslip"
+        self.assertEqual(
+            self.fields(text),
+            {"ticket_type": "Access or login (P2)", "custom_area": "Payroll", "custom_country": "Zambia", "custom_document_link": "HR-LAP-2026-00123"},
+        )
+
+    def test_short_type_and_priority_token(self):
+        self.assertEqual(self.fields("Type: critical\nall down")["ticket_type"], "Critical - work stopped (P1)")
+        self.assertEqual(self.fields("P1 nobody can log in"), {"priority": "P1", "custom_area": "Login and access"})
+
+    def test_no_priority_from_words(self):
+        self.assertNotIn("priority", self.fields("URGENT!!! my leave balance is wrong"))
+
+    def test_area_guess_only_when_one_area(self):
+        self.assertEqual(self.fields("my leave balance is wrong")["custom_area"], "Leave and HR")
+        self.assertNotIn("custom_area", self.fields("my payslip and my expense claim"))
+
+    def test_document_in_text(self):
+        self.assertEqual(self.fields("see ACC-PAY-2026-05440 please")["custom_document_link"], "ACC-PAY-2026-05440")
+
+    def test_nothing(self):
+        self.assertEqual(self.fields("Drill 12 Dec Test"), {})

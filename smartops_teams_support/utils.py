@@ -62,8 +62,11 @@ def ticket_subject(message: dict) -> str:
     """The post's Subject line if the sender filled it in, otherwise its first sentence, at most 80 characters."""
     value = text_content(message.get("subject") or "")
     if not value:
-        body = text_content(message.get("body", {}).get("content", ""))
-        value = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0]
+        # first line of the post that is not a form line ("Type: ...", "Requested by: ..."), first sentence of it
+        paragraphs = re.split(r"(?i)<br\s*/?>|</p>|</div>", message.get("body", {}).get("content", "") or "")
+        lines = [text_content(p) for p in paragraphs]
+        lines = [line for line in lines if line and not FORM_LINE_RE.match(line)]
+        value = re.split(r"(?<=[.!?])\s", lines[0], maxsplit=1)[0] if lines else ""
     return (value[:77].rstrip() + "...") if len(value) > 80 else (value or "Teams support request")
 
 
@@ -77,3 +80,68 @@ def response_time_text(seconds: float, day_seconds: float = 0) -> str:
         return f"{minutes} minutes"
     hours = minutes / 60
     return f"{hours:g} working hour" + ("" if hours == 1 else "s")
+
+
+# Words that point a post to an Area of the new-request form. A wrong guess only affects filters and reports
+# (never the reply time) and the agent can change it, so a guess is better than an empty field.
+AREA_WORDS = {
+    "Leave and HR": ["leave", "toil", "holiday", "employee", "contract", "hr"],
+    "Expenses and advances": ["expense", "expenses", "advance", "advances", "claim", "claims", "reimbursement", "accountability", "petty"],
+    "Procurement": ["purchase", "requisition", "supplier", "suppliers", "procurement", "quotation", "po", "prq", "grn"],
+    "Accounting and payments": ["payment", "payments", "invoice", "invoices", "journal", "bank", "wht", "vat", "ledger"],
+    "Payroll": ["payroll", "payslip", "payslips", "salary", "salaries", "paye", "nssf"],
+    "Assets and IT equipment": ["asset", "assets", "laptop", "laptops", "equipment", "computer", "phone"],
+    "Budgeting and grants": ["budget", "budgets", "grant", "grants", "donor", "rgo", "bva"],
+    "CRM and fundraising": ["crm", "deal", "deals", "fundraising", "campaign", "lead", "leads"],
+    "Learning (LMS)": ["lms", "course", "courses", "lesson", "lessons", "quiz", "video", "videos"],
+    "Login and access": ["login", "log", "password", "access", "permission", "locked", "sign"],
+}
+FORM_LINE_RE = re.compile(r"(?i)^(type|ticket type|area|country|document|link|requested by)\s*:")
+DOC_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*-\d{4}-\d{3,}\b|https?://\S+/app/\S+")
+PRIORITY_RE = re.compile(r"\bP([1-4])\b")
+
+
+def _pick(value: str, options: list[str]) -> str | None:
+    """The option a typed value means: exact, then starts-with, then contains (ignoring case)."""
+    value = (value or "").strip().lower()
+    if not value:
+        return None
+    for test in (lambda o: o.lower() == value, lambda o: o.lower().startswith(value), lambda o: value in o.lower()):
+        found = [o for o in options if test(o)]
+        if found:
+            return found[0]
+    return None
+
+
+def request_fields(text: str, types: list[str], areas: list[str], countries: list[str]) -> dict:
+    """Ticket fields a Teams post gives: `Type:`, `Area:`, `Country:` and `Document:` lines win; otherwise a
+    P1-P4 sets the priority, Area words pick an area and the first document number or /app/ link is kept.
+    The priority is never guessed from words such as "urgent": a wrong P1 starts a one-hour clock."""
+    result = {}
+    lines = {}
+    for line in (text or "").splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            lines.setdefault(key.strip().lower(), value.strip())
+    ticket_type = _pick(lines.get("type") or lines.get("ticket type") or "", types)
+    if ticket_type:
+        result["ticket_type"] = ticket_type
+    else:
+        match = PRIORITY_RE.search(text or "")
+        if match:
+            result["priority"] = "P" + match.group(1)
+    area = _pick(lines.get("area") or "", areas)
+    if not area:
+        found = set(re.findall(r"[a-z]+", (text or "").lower()))
+        hits = [a for a, words in AREA_WORDS.items() if a in areas and found & set(words)]
+        area = hits[0] if len(hits) == 1 else None
+    if area:
+        result["custom_area"] = area
+    country = _pick(lines.get("country") or "", countries)
+    if country:
+        result["custom_country"] = country
+    document = lines.get("document") or lines.get("link") or ""
+    match = DOC_RE.search(document or text or "")
+    if document or match:
+        result["custom_document_link"] = (document or match.group(0))[:140]
+    return result

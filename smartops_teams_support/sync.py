@@ -2,10 +2,18 @@ import html
 import re
 
 import frappe
+from frappe import _
 import requests
 
 from smartops_teams_support import graph
-from smartops_teams_support.utils import parse_resource, response_time_text, safe_html, ticket_subject
+from smartops_teams_support.utils import (
+    parse_resource,
+    request_fields,
+    response_time_text,
+    safe_html,
+    text_content,
+    ticket_subject,
+)
 
 LINK_DOCTYPE = "SmartOps Teams Message Link"
 SETTINGS_DOCTYPE = "SmartOps Teams Support Settings"
@@ -41,15 +49,25 @@ def root_link(team_id: str, channel_id: str, root_message_id: str):
             "team_id": team_id,
             "channel_id": channel_id,
             "message_id": root_message_id,
-            "direction": "Inbound",
+            "root_message_id": root_message_id,
         },
     )
     return frappe.get_doc(LINK_DOCTYPE, name) if name else None
 
 
+# the person's email, or their Microsoft account id (what the Teams workflow gives)
+REQUESTED_BY_RE = re.compile(r"Requested by:\s*([^\s<>]+@[^\s<>]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.IGNORECASE)
+
+
 def author(message: dict, fallback: str):
     sender = (message.get("from") or {}).get("user") or {}
     profile = {}
+    if not sender and (message.get("from") or {}).get("application"):
+        # Posted by a Teams workflow (the support request form): the person is named in the form, and only a
+        # workflow post is trusted for this, never a person's own post.
+        match = REQUESTED_BY_RE.search(text_content(message.get("body", {}).get("content", "")))
+        if match:
+            sender = {"id": match.group(1)}
     if sender.get("id"):
         try:
             profile = graph.user(sender["id"])
@@ -58,7 +76,49 @@ def author(message: dict, fallback: str):
     return {
         "name": profile.get("displayName") or sender.get("displayName") or "Teams user",
         "email": profile.get("mail") or profile.get("userPrincipalName") or fallback,
+        "id": profile.get("id"),
     }
+
+
+def plain_lines(message: dict) -> str:
+    """The post as text with one line per paragraph or line break, so "Area: Payroll" lines can be read."""
+    body = message.get("body", {}).get("content", "") or ""
+    body = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", body)
+    return "\n".join(text_content(line) for line in body.split("\n"))
+
+
+def form_options():
+    """Ticket types and the Area / Country choices of the new-request form; empty where this site has none."""
+    meta = frappe.get_meta("HD Ticket")
+    def options(fieldname):
+        field = meta.get_field(fieldname)
+        return [o for o in (field.options or "").split("\n") if o] if field else []
+    return frappe.get_all("HD Ticket Type", pluck="name"), options("custom_area"), options("custom_country")
+
+
+def employee_country(email: str, countries: list[str]):
+    """The form's Country for a person, from their Employee record's company."""
+    if not countries or not frappe.db.exists("DocType", "Employee"):
+        return None  # no country list on this site, or no HR app
+    company = frappe.db.get_value("Employee", {"user_id": email, "status": "Active"}, "company") or frappe.db.get_value(
+        "Employee", {"company_email": email, "status": "Active"}, "company"
+    )
+    country = company and frappe.db.get_value("Company", company, "country")
+    if country in countries:
+        return country
+    global_option = [c for c in countries if c.lower().startswith("uk")]
+    return global_option[0] if company and global_option else None
+
+
+def ticket_fields(message: dict, email: str) -> dict:
+    types, areas, countries = form_options()
+    fields = request_fields(plain_lines(message), types, areas, countries)
+    if "custom_country" not in fields:
+        country = employee_country(email, countries)
+        if country:
+            fields["custom_country"] = country
+    meta = frappe.get_meta("HD Ticket")
+    return {k: v for k, v in fields.items() if meta.has_field(k)}
 
 
 IMAGE_SRC_RE = re.compile(r"<img\b[^>]*\bsrc=\"([^\"]+)\"", re.IGNORECASE)
@@ -151,6 +211,19 @@ def received_communication(ticket: str, message: dict, message_author: dict, sub
     ).insert(ignore_permissions=True).name
 
 
+def ticket_link(name) -> str:
+    url = frappe.utils.get_url(f"/helpdesk/my-tickets/{name}")
+    return f'<a href="{html.escape(url, quote=True)}"><strong>#{name}</strong></a>'
+
+
+def logged_as(ticket) -> str:
+    parts = [ticket.ticket_type if ticket.ticket_type and ticket.ticket_type != "Unspecified" else None,
+             None if ticket.ticket_type and "(P" in ticket.ticket_type else ticket.priority,
+             ticket.get("custom_area"), ticket.get("custom_country")]
+    parts = [html.escape(p) for p in parts if p]
+    return f"<p>Logged as: {' · '.join(parts)}. If this is wrong, say so in this thread.</p>" if parts else ""
+
+
 def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
     """Confirm in the Teams thread that the post is now a ticket, so the person adds follow-ups in the thread.
     Posted as the connected account, whose posts the sync ignores. It is not a Helpdesk message: the ticket stays
@@ -167,7 +240,8 @@ def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
     day_seconds = (frappe.utils.to_timedelta(day[1]) - frappe.utils.to_timedelta(day[0])).total_seconds() if day else 0
     who = f'<at id="0">{html.escape(user_name)}</at>' if user_id else html.escape(user_name)
     content = (
-        f"<p>{who}, thanks. Your request is now support ticket <strong>#{ticket.name}</strong>: {html.escape(ticket.subject)}</p>"
+        f"<p>{who}, thanks. Your request is now support ticket {ticket_link(ticket.name)}: {html.escape(ticket.subject)}</p>"
+        + logged_as(ticket)
         + (f"<p>We aim to reply within {response_time_text(seconds, day_seconds)}.</p>" if seconds else "")
         + "<p>To add details or screenshots, <strong>reply in this thread</strong>. A new post starts a new ticket.</p>"
     )
@@ -194,6 +268,7 @@ def create_root(mapping, message: dict, settings_doc, confirm: bool = True):
     description = rendered_message(message, message_author)
     ticket = frappe.get_doc(
         {
+            **ticket_fields(message, message_author["email"]),
             "doctype": "HD Ticket",
             "subject": ticket_subject(message),
             "description": description,
@@ -228,7 +303,7 @@ def create_root(mapping, message: dict, settings_doc, confirm: bool = True):
             queue="short",
             enqueue_after_commit=True,
             ticket_name=ticket.name,
-            user_id=sender.get("id"),
+            user_id=sender.get("id") or message_author.get("id"),
             user_name=message_author["name"],
         )
     return link
@@ -259,17 +334,23 @@ def create_reply(mapping, message: dict, root_message_id: str, settings_doc):
 
 def update_message(link, message: dict, settings_doc):
     # An edit changes the text; screenshots and files already copied stay.
+    # Teams sends "created" before a pasted picture is stored and "updated" once it is: pictures that were not
+    # there before are copied now. Once a message has copied files, later edits keep them as they are.
     old = frappe.db.get_value("Communication", link.communication, "content") if link.communication else ""
     kept = FILES_BLOCK_RE.search(old or "")
-    content = rendered_message(message, author(message, settings_doc.fallback_requester), kept.group(0) if kept else "")
+    message_author = author(message, settings_doc.fallback_requester)
+    files_block = kept.group(0) if kept else copy_files(message, link.ticket)
+    content = rendered_message(message, message_author, files_block)
     if link.communication:
         frappe.db.set_value("Communication", link.communication, "content", content)
-    if link.message_id == link.root_message_id:
-        frappe.db.set_value(
-            "HD Ticket",
-            link.ticket,
-            {"subject": ticket_subject(message), "description": content},
-        )
+    if link.message_id == link.root_message_id and link.direction == "Inbound":
+        values = {"subject": ticket_subject(message), "description": content}
+        for key, value in ticket_fields(message, message_author["email"]).items():
+            if key in ("ticket_type", "priority"):
+                continue  # set at creation; an agent may have changed them since
+            if not frappe.db.get_value("HD Ticket", link.ticket, key):
+                values[key] = value
+        frappe.db.set_value("HD Ticket", link.ticket, values)
 
 
 def handle_lifecycle(item: dict):
@@ -324,10 +405,102 @@ def process_notifications(items: list[dict]):
             return
         for item in items:
             try:
-                process_notification(item, settings_doc)
+                try:
+                    process_notification(item, settings_doc)
+                except frappe.DuplicateEntryError:
+                    # another worker stored this message a moment ago; handle this notice as an update of it
+                    frappe.db.rollback()
+                    process_notification(item, settings_doc)
                 frappe.db.commit()
             except Exception:
                 frappe.db.rollback()
                 frappe.log_error(title="Teams notification processing failed")
     finally:
         frappe.set_user(previous_user)
+
+
+def on_ticket_insert(doc, method=None):
+    """A ticket made in Helpdesk (portal form or an agent) also starts a thread in the support channel, so the
+    person and the team carry on there as with a Teams post. Off switch: site_config smartops_teams_no_helpdesk_threads."""
+    if doc.get("is_teams_ticket") or frappe.conf.get("smartops_teams_no_helpdesk_threads"):
+        return
+    if not frappe.db.get_single_value(SETTINGS_DOCTYPE, "enabled"):
+        return
+    frappe.enqueue("smartops_teams_support.sync.post_ticket_thread", queue="short", enqueue_after_commit=True, ticket_name=doc.name)
+
+
+def ticket_channel(agent_group: str | None):
+    channels = frappe.get_all(
+        "SmartOps Teams Channel",
+        filters={"parent": SETTINGS_DOCTYPE, "parenttype": SETTINGS_DOCTYPE, "enabled": 1},
+        fields=["team_id", "channel_id", "helpdesk_team"],
+        order_by="idx asc",
+    )
+    same_team = [c for c in channels if agent_group and c.helpdesk_team == agent_group]
+    return (same_team or channels or [None])[0]
+
+
+def post_ticket_thread(ticket_name: str):
+    ticket = frappe.get_doc("HD Ticket", ticket_name)
+    if ticket.is_teams_ticket:
+        return
+    channel = ticket_channel(ticket.agent_group)
+    if not channel:
+        return
+    try:
+        profile = {}
+        try:
+            profile = graph.user(ticket.raised_by)
+        except requests.RequestException:
+            pass  # not a Teams user (outside PEAS): the thread names them without a mention
+        name = profile.get("displayName") or frappe.db.get_value("Contact", ticket.contact, "full_name") or ticket.raised_by
+        who = f'<at id="0">{html.escape(name)}</at>' if profile.get("id") else html.escape(name)
+        details = text_content(ticket.description or "")
+        details = details[:1500] + ("..." if len(details) > 1500 else "")
+        content = (
+            f"<p>{who} raised support ticket {ticket_link(ticket.name)} in Helpdesk: <strong>{html.escape(ticket.subject or '')}</strong></p>"
+            + (f"<p>{html.escape(details)}</p>" if details else "")
+            + logged_as(ticket)
+            + "<p>To add details or screenshots, <strong>reply in this thread</strong>. The support team answers here.</p>"
+        )
+        mentions = None
+        if profile.get("id"):
+            mentions = [{"id": 0, "mentionText": name, "mentioned": {"user": {"id": profile["id"], "displayName": name, "userIdentityType": "aadUser"}}}]
+        response = graph.post_message(channel.team_id, channel.channel_id, content, mentions=mentions)
+        frappe.db.set_value(
+            "HD Ticket",
+            ticket.name,
+            {
+                "is_teams_ticket": 1,
+                "teams_team_id": channel.team_id,
+                "teams_channel_id": channel.channel_id,
+                "teams_root_message_id": response["id"],
+                "teams_thread_url": response.get("webUrl"),
+            },
+            update_modified=False,
+        )
+        frappe.get_doc(
+            {
+                "doctype": LINK_DOCTYPE,
+                "team_id": channel.team_id,
+                "channel_id": channel.channel_id,
+                "message_id": response["id"],
+                "root_message_id": response["id"],
+                "ticket": ticket.name,
+                "direction": "Outbound",
+                "status": "Sent",
+            }
+        ).insert(ignore_permissions=True)
+        frappe.db.commit()
+    except Exception as exc:
+        frappe.db.rollback()
+        graph.log_microsoft_error(f"Teams thread for Helpdesk ticket failed: ticket {ticket.name}", exc)
+        frappe.get_doc(
+            {
+                "doctype": "HD Ticket Comment",
+                "reference_ticket": ticket.name,
+                "commented_by": "Administrator",
+                "content": _("This ticket could not be posted to the Teams support channel. Replies go by email."),
+            }
+        ).insert(ignore_permissions=True)
+        frappe.db.commit()
