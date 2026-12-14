@@ -221,11 +221,11 @@ def logged_as(ticket) -> str:
              None if ticket.ticket_type and "(P" in ticket.ticket_type else ticket.priority,
              ticket.get("custom_area"), ticket.get("custom_country")]
     parts = [html.escape(p) for p in parts if p]
-    return f"<p>Logged as: {' · '.join(parts)}. If this is wrong, say so in this thread.</p>" if parts else ""
+    return f"<p>Logged as: {' · '.join(parts)}. If this is wrong, say so on the ticket.</p>" if parts else ""
 
 
 def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
-    """Confirm in the Teams thread that the post is now a ticket, so the person adds follow-ups in the thread.
+    """Confirm in the Teams thread that the post is now a ticket and point the person to it in SmartOps.
     Posted as the connected account, whose posts the sync ignores. It is not a Helpdesk message: the ticket stays
     Open and the first-response clock keeps running until an agent replies."""
     if frappe.conf.get("smartops_teams_no_ticket_confirmation"):
@@ -243,7 +243,8 @@ def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
         f"<p>{who}, thanks. Your request is now support ticket {ticket_link(ticket.name)}: {html.escape(ticket.subject)}</p>"
         + logged_as(ticket)
         + (f"<p>We aim to reply within {response_time_text(seconds, day_seconds)}.</p>" if seconds else "")
-        + "<p>To add details or screenshots, <strong>reply in this thread</strong>. A new post starts a new ticket.</p>"
+        + f"<p>Follow it, add details or screenshots and read our answer in SmartOps: {ticket_link(ticket.name)}. "
+        "The answer also comes by email. Away from your desk? You can reply in this thread.</p>"
     )
     mentions = None
     if user_id:
@@ -281,6 +282,10 @@ def create_root(mapping, message: dict, settings_doc, confirm: bool = True):
             "teams_thread_url": message.get("webUrl"),
         }
     ).insert(ignore_permissions=True)
+    # The person owns their ticket, as when they raise it in the portal: sites where Helpdesk's "All" rule is
+    # owner-only otherwise refuse their portal replies (the sync inserts as Administrator).
+    if frappe.db.exists("User", message_author["email"]):
+        ticket.db_set("owner", message_author["email"], update_modified=False)
     # Helpdesk shows a ticket's messages, not its description: the post is the ticket's first message.
     communication = received_communication(ticket.name, message, message_author, ticket.subject)
     link = frappe.get_doc(

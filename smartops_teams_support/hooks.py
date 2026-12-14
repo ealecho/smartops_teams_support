@@ -14,17 +14,25 @@ after_migrate = "smartops_teams_support.setup.install"
 app_include_css = "/assets/smartops_teams_support/css/desk.css"
 
 doc_events = {
-    "HD Ticket": {"after_insert": "smartops_teams_support.sync.on_ticket_insert"},
+    "HD Ticket": {
+        "before_insert": "smartops_teams_support.helpdesk_form.fill_country",
+        "after_insert": "smartops_teams_support.sync.on_ticket_insert",
+    },
 }
 
 override_doctype_class = {
     "HD Ticket": "smartops_teams_support.ticket.TeamsHDTicket",
 }
 
+# requester's ticket list: extra columns (helpdesk_list.py)
+page_renderer = ["smartops_teams_support.helpdesk_list.HelpdeskListColumns"]
+
 # Helpdesk screens get date-times with their time zone (see helpdesk_times.py)
 override_whitelisted_methods = {
     "helpdesk.helpdesk.doctype.hd_ticket.api.get_one": "smartops_teams_support.helpdesk_times.get_one",
     "helpdesk.extends.client.get_list": "smartops_teams_support.helpdesk_times.get_list",
+    # new-request form: Country defaults to the person's own (helpdesk_form.py)
+    "helpdesk.helpdesk.doctype.hd_ticket_template.api.get_one": "smartops_teams_support.helpdesk_form.get_one",
 }
 
 scheduler_events = {
