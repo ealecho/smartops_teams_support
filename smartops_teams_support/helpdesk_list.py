@@ -1,7 +1,11 @@
-"""Extra columns on the requester's ticket list (/helpdesk/my-tickets): Priority, Type, First response, Resolution,
-Assigned to. Helpdesk 0.10 ships that list pre-built with four fixed columns, so Helpdesk's page is served with one
-script added (public/js/portal_list.js), which asks my_ticket_details for the values.
-Switch off with site config smartops_disable_hd_list_columns = 1."""
+"""Helpdesk 0.10 ships its screens (/helpdesk) pre-built, so its page is served with a few additions:
+- PEAS colours: a dark green page around the requester's screens, green borders on the form fields, and text that
+  wraps between words (Helpdesk breaks words anywhere, which reads badly on a phone).
+  Switch off with site config smartops_disable_hd_theme = 1.
+- Extra columns on the requester's ticket list (/helpdesk/my-tickets): Priority, Type, First response, Resolution,
+  Assigned to, from public/js/portal_list.js, which asks my_ticket_details for the values.
+  Switch off with site config smartops_disable_hd_list_columns = 1.
+Frappe runs only the first page renderer that takes a path, so both live in this one."""
 
 import json
 
@@ -12,16 +16,30 @@ from helpdesk.utils import is_agent
 from smartops_teams_support.helpdesk_times import with_offset
 
 SCRIPT_VERSION = "20261214d"  # change with portal_list.js, so browsers fetch the new file
+THEME = """<style id="smartops-hd-theme">
+div.bg-gray-200:has(> div.container.h-screen) { background-color: #14532d; }
+#app input.form-input, #app input.border-gray-100, #app textarea, #app select { border-color: #2f855a !important; }
+#app .ProseMirror { border: 1px solid #2f855a; border-radius: 6px; padding: 8px 10px; }
+#app div.cursor-pointer.rounded.bg-gray-100 { border: 1px solid #2f855a; }
+#app .prose-f { word-break: normal; overflow-wrap: anywhere; }
+</style>"""
 
 
 class HelpdeskListColumns(TemplatePage):
     def can_render(self):
-        return self.path == "helpdesk" and not frappe.conf.get("smartops_disable_hd_list_columns") and super().can_render()
+        return self.path == "helpdesk" and bool(self.additions()) and super().can_render()
+
+    def additions(self):
+        out = ""
+        if not frappe.conf.get("smartops_disable_hd_theme"):
+            out += THEME
+        if not frappe.conf.get("smartops_disable_hd_list_columns"):
+            out += f'<script src="/assets/smartops_teams_support/js/portal_list.js?v={SCRIPT_VERSION}" defer></script>'
+        return out
 
     def render(self):
         response = super().render()
-        tag = f'<script src="/assets/smartops_teams_support/js/portal_list.js?v={SCRIPT_VERSION}" defer></script>'
-        response.set_data(response.get_data(as_text=True).replace("</head>", tag + "</head>", 1))
+        response.set_data(response.get_data(as_text=True).replace("</head>", self.additions() + "</head>", 1))
         return response
 
 
