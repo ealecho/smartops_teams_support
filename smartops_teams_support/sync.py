@@ -244,7 +244,7 @@ def acknowledge(ticket_name: str, user_id: str | None, user_name: str):
         + logged_as(ticket)
         + (f"<p>We aim to reply within {response_time_text(seconds, day_seconds)}.</p>" if seconds else "")
         + f"<p>Follow it, add details or screenshots and read our answer in SmartOps: {ticket_link(ticket.name)}. "
-        "The answer also comes by email. Away from your desk? You can reply in this thread.</p>"
+        "Away from your desk? You can reply in this thread.</p>"
     )
     mentions = None
     if user_id:
@@ -445,6 +445,19 @@ def ticket_channel(agent_group: str | None):
     return (same_team or channels or [None])[0]
 
 
+def mention(email: str, full_name: str | None = None):
+    """The person's name for a Teams post, with the mention that rings their Teams bell."""
+    try:
+        profile = graph.user(email)
+    except requests.RequestException:
+        profile = {}  # not a Teams user (outside PEAS): named without a mention
+    name = profile.get("displayName") or full_name or email
+    if not profile.get("id"):
+        return html.escape(name), None
+    user = {"id": profile["id"], "displayName": name, "userIdentityType": "aadUser"}
+    return f'<at id="0">{html.escape(name)}</at>', [{"id": 0, "mentionText": name, "mentioned": {"user": user}}]
+
+
 def post_ticket_thread(ticket_name: str):
     ticket = frappe.get_doc("HD Ticket", ticket_name)
     if ticket.is_teams_ticket:
@@ -453,13 +466,7 @@ def post_ticket_thread(ticket_name: str):
     if not channel:
         return
     try:
-        profile = {}
-        try:
-            profile = graph.user(ticket.raised_by)
-        except requests.RequestException:
-            pass  # not a Teams user (outside PEAS): the thread names them without a mention
-        name = profile.get("displayName") or frappe.db.get_value("Contact", ticket.contact, "full_name") or ticket.raised_by
-        who = f'<at id="0">{html.escape(name)}</at>' if profile.get("id") else html.escape(name)
+        who, mentions = mention(ticket.raised_by, frappe.db.get_value("Contact", ticket.contact, "full_name"))
         details = text_content(ticket.description or "")
         details = details[:1500] + ("..." if len(details) > 1500 else "")
         content = (
@@ -468,9 +475,6 @@ def post_ticket_thread(ticket_name: str):
             + logged_as(ticket)
             + "<p>To add details or screenshots, <strong>reply in this thread</strong>. The support team answers here.</p>"
         )
-        mentions = None
-        if profile.get("id"):
-            mentions = [{"id": 0, "mentionText": name, "mentioned": {"user": {"id": profile["id"], "displayName": name, "userIdentityType": "aadUser"}}}]
         response = graph.post_message(channel.team_id, channel.channel_id, content, mentions=mentions)
         frappe.db.set_value(
             "HD Ticket",
@@ -505,7 +509,7 @@ def post_ticket_thread(ticket_name: str):
                 "doctype": "HD Ticket Comment",
                 "reference_ticket": ticket.name,
                 "commented_by": "Administrator",
-                "content": _("This ticket could not be posted to the Teams support channel. Replies go by email."),
+                "content": _("This ticket could not be posted to the Teams support channel. Answer it in Helpdesk."),
             }
         ).insert(ignore_permissions=True)
         frappe.db.commit()
