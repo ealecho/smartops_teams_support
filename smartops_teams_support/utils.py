@@ -22,14 +22,29 @@ class _Text(HTMLParser):
         self.parts.append(data)
 
 
-def text_content(value: str) -> str:
+def text_content(value: str, between: str = " ") -> str:
     parser = _Text()
     parser.feed(value or "")
-    return " ".join(" ".join(parser.parts).split())
+    return " ".join(between.join(parser.parts).split())
+
+
+LINE_BREAK_RE = re.compile(r"(?i)<br\s*/?>|</?(?:p|div|li|ul|ol|tr|table|h[1-6]|blockquote|pre)\b[^>]*>")
+
+
+def text_lines(value: str) -> list[str]:
+    """The text of a Teams post, one entry per paragraph, line break or list item; empty lines left out."""
+    value = value or ""
+    if "<" in value:
+        value = value.replace("\n", " ")  # a line break in the HTML source is only a space on screen
+    value = re.sub(r"(?i)</t[dh]>", " ", value)  # table cells
+    # nothing between the parts of a line: "<b>two</b>:" is "two:", not "two :"
+    lines = [text_content(line, between="") for line in LINE_BREAK_RE.sub("\n", value).split("\n")]
+    return [line for line in lines if line]
 
 
 def safe_html(value: str) -> str:
-    return html.escape(text_content(value))
+    """The text of a Teams post as plain paragraphs; nothing else of its HTML is kept."""
+    return "".join(f"<p>{html.escape(line)}</p>" for line in text_lines(value))
 
 
 TEAMS_TAGS = {
@@ -59,10 +74,11 @@ def parse_resource(resource: str):
     return team_id or team_alt, channel_id or channel_alt, message_id or message_alt
 
 
-def with_forwarded(message: dict) -> dict:
+def with_forwarded(message: dict, sender_name) -> dict:
     """The post with any message forwarded in it written out in its text. Teams sends a forward as an attachment
     and leaves the post itself empty, so the question never reached the ticket. A forward that cannot be read, or
-    a post with nothing readable in it (a card, a voice note), says so on the ticket instead of arriving blank."""
+    a post with nothing readable in it (a card, a voice note), says so on the ticket instead of arriving blank.
+    `sender_name` turns Microsoft's originalMessageSender into a name, or None."""
     body = dict(message.get("body") or {})
     content = body.get("content") or ""
     attachments = message.get("attachments") or []
@@ -76,8 +92,7 @@ def with_forwarded(message: dict) -> dict:
             sender = original.get("originalMessageSender") or {}
         except (ValueError, AttributeError):
             text, sender = "", {}
-        name = next((who.get("displayName") for who in sender.values() if isinstance(who, dict) and who.get("displayName")), None)
-        content += f"<p>Forwarded message from {html.escape(name or 'a colleague')}:</p>"
+        content += f"<p>Forwarded message from {html.escape(sender_name(sender) or 'a colleague')}:</p>"
         content += text if text_content(text) or "<img" in text else "<p>The text could not be read. Open the thread in Teams.</p>"
     if not text_content(content) and "<img" not in content and any(a.get("contentType") != "reference" for a in attachments):
         content += "<p>This post has no text SmartOps can read. Open the thread in Teams.</p>"
@@ -89,9 +104,7 @@ def ticket_subject(message: dict) -> str:
     value = text_content(message.get("subject") or "")
     if not value:
         # first line of the post that is not a form line ("Type: ...", "Requested by: ..."), first sentence of it
-        paragraphs = re.split(r"(?i)<br\s*/?>|</p>|</div>", message.get("body", {}).get("content", "") or "")
-        lines = [text_content(p) for p in paragraphs]
-        lines = [line for line in lines if line and not FORM_LINE_RE.match(line)]
+        lines = [line for line in text_lines(message.get("body", {}).get("content", "")) if not FORM_LINE_RE.match(line)]
         value = re.split(r"(?<=[.!?])\s", lines[0], maxsplit=1)[0] if lines else ""
     return (value[:77].rstrip() + "...") if len(value) > 80 else (value or "Teams support request")
 

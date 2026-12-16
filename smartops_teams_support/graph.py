@@ -171,8 +171,24 @@ def user(user_id: str):
     )
 
 
+def original_sender_name(sender: dict):
+    """Who wrote a forwarded message. Teams may give only the person's id, so the name is then looked up."""
+    for who in sender.values():  # user, application or device
+        if isinstance(who, dict) and who.get("displayName"):
+            return who["displayName"]
+    person = sender.get("user") or {}
+    try:
+        name = user(person["id"]).get("displayName") if person.get("id") else None
+    except requests.RequestException as exc:
+        log_microsoft_error("Teams forward: sender's name could not be looked up", exc)
+        return None
+    if not name:
+        frappe.log_error(title="Teams forward: no sender name", message=frappe.as_json(sender))
+    return name
+
+
 def notification_resource(resource: str):
-    return with_forwarded(request("GET", "/" + resource.lstrip("/")))
+    return with_forwarded(request("GET", "/" + resource.lstrip("/")), original_sender_name)
 
 
 def message(team_id: str, channel_id: str, message_id: str):
@@ -181,7 +197,8 @@ def message(team_id: str, channel_id: str, message_id: str):
             "GET",
             f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages/"
             f"{quote(message_id, safe='')}",
-        )
+        ),
+        original_sender_name,
     )
 
 

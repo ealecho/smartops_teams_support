@@ -26,7 +26,13 @@ class TestUtils(TestCase):
         )
 
     def test_message_html_is_plain_and_escaped(self):
-        self.assertEqual(safe_html("<p>Hello <b>& welcome</b></p>"), "Hello &amp; welcome")
+        self.assertEqual(safe_html("<p>Hello <b>& welcome</b></p>"), "<p>Hello &amp; welcome</p>")
+        self.assertEqual(safe_html("<div>Hi\nall,<br>two <i>things</i>:<ul><li>one</li><li>two</li></ul></div><p>&nbsp;</p>"),
+                         "<p>Hi all,</p><p>two things:</p><p>one</p><p>two</p>")
+        self.assertEqual(safe_html("a & b\nnext"), "<p>a &amp; b</p><p>next</p>")
+        self.assertEqual(safe_html("<p>x</p><img src=x onerror=alert(1)>&lt;script&gt;"), "<p>x</p><p>&lt;script&gt;</p>")
+        self.assertEqual(safe_html("<table><tr><td>a</td><td>b</td></tr></table>"), "<p>a b</p>")
+        self.assertEqual(safe_html(None), "")
 
     def test_subject_is_bounded(self):
         self.assertEqual(len(ticket_subject({"body": {"content": "x" * 200}})), 80)
@@ -44,27 +50,28 @@ class TestUtils(TestCase):
 
 
 class TestForwarded(TestCase):
-    LUCY = ("<p>Hey SmartOps team, we've noticed that it's stopped giving us notifications for leave requests.</p>"
+    TEXT = ("<p>Hey SmartOps team, we've noticed that the report no longer opens.</p>"
             "<p>Can we turn this back on?</p>")
 
     def post(self, content, body="<attachment id=\"1\"></attachment>", kind="forwardedMessageReference"):
         from smartops_teams_support.utils import with_forwarded
 
         return with_forwarded({"id": "9", "body": {"contentType": "html", "content": body},
-                               "attachments": [{"id": "1", "contentType": kind, "content": content}]})
+                               "attachments": [{"id": "1", "contentType": kind, "content": content}]},
+                              lambda sender: (sender.get("user") or {}).get("displayName"))
 
     def test_forwarded_text_and_sender_reach_the_ticket(self):
         import json
 
-        original = {"originalMessageContent": self.LUCY,
-                    "originalMessageSender": {"application": None, "user": {"displayName": "Lucy Meredith"}}}
+        original = {"originalMessageContent": self.TEXT,
+                    "originalMessageSender": {"application": None, "user": {"displayName": "Reporter Staff"}}}
         for content in (json.dumps(original), original):
             message = self.post(content)
             text = safe_html(message["body"]["content"])
-            self.assertIn("Forwarded message from Lucy Meredith:", text)
+            self.assertIn("<p>Forwarded message from Reporter Staff:</p>", text)
             self.assertIn("Can we turn this back on?", text)
             self.assertTrue(ticket_subject(message).startswith("Hey SmartOps team, we've noticed"))
-        self.assertEqual(ticket_subject(self.post(original, body="<p>Please help Lucy.</p>")), "Please help Lucy.")
+        self.assertEqual(ticket_subject(self.post(original, body="<p>Please help them.</p>")), "Please help them.")
 
     def test_unreadable_post_says_so(self):
         for content in ("not json", None, "[]", "{}"):

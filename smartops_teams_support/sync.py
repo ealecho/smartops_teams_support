@@ -12,6 +12,7 @@ from smartops_teams_support.utils import (
     response_time_text,
     safe_html,
     text_content,
+    text_lines,
     ticket_subject,
 )
 
@@ -80,13 +81,6 @@ def author(message: dict, fallback: str):
     }
 
 
-def plain_lines(message: dict) -> str:
-    """The post as text with one line per paragraph or line break, so "Area: Payroll" lines can be read."""
-    body = message.get("body", {}).get("content", "") or ""
-    body = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", body)
-    return "\n".join(text_content(line) for line in body.split("\n"))
-
-
 def form_options():
     """Ticket types and the Area / Country choices of the new-request form; empty where this site has none."""
     meta = frappe.get_meta("HD Ticket")
@@ -112,7 +106,7 @@ def employee_country(email: str, countries: list[str]):
 
 def ticket_fields(message: dict, email: str) -> dict:
     types, areas, countries = form_options()
-    fields = request_fields(plain_lines(message), types, areas, countries)
+    fields = request_fields("\n".join(text_lines(message.get("body", {}).get("content", ""))), types, areas, countries)
     if "custom_country" not in fields:
         country = employee_country(email, countries)
         if country:
@@ -127,7 +121,7 @@ FILES_BLOCK_RE = re.compile(r'<div class="teams-files">.*?</div>', re.DOTALL)
 
 def rendered_message(message: dict, message_author: dict, files_block: str = ""):
     content = safe_html(message.get("body", {}).get("content", ""))
-    result = f"<p><strong>{html.escape(message_author['name'])}</strong> via Microsoft Teams</p><p>{content}</p>"
+    result = f"<p><strong>{html.escape(message_author['name'])}</strong> via Microsoft Teams</p>{content}"
     result += files_block
     if message.get("webUrl"):
         result += f'<p><a href="{html.escape(message["webUrl"], quote=True)}">Open thread in Teams</a></p>'
