@@ -202,6 +202,27 @@ def message(team_id: str, channel_id: str, message_id: str):
     )
 
 
+def local_time(value: str):
+    """A Microsoft date-time (UTC) in the site's time zone."""
+    return convert_utc_to_system_timezone(get_datetime(value)).replace(tzinfo=None)
+
+
+def recent_messages(team_id: str, channel_id: str, since) -> list[dict]:
+    """The channel's posts and replies written after `since` (site time), oldest first."""
+    path = f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages?$top=50&$expand=replies"
+    found = []
+    for _page in range(10):
+        data = request("GET", path, timeout=60)
+        # Microsoft lists threads by their latest change, so a page without a recent one is the last to read
+        page = [m for post in data.get("value", []) for m in [post, *(post.get("replies") or [])]]
+        found += [m for m in page if local_time(m["createdDateTime"]) > since]
+        following = data.get("@odata.nextLink")
+        if not following or not any(local_time(m.get("lastModifiedDateTime") or m["createdDateTime"]) > since for m in page):
+            break
+        path = following.removeprefix(GRAPH)
+    return sorted(found, key=lambda m: get_datetime(m["createdDateTime"]))
+
+
 def reply(
     team_id: str,
     channel_id: str,
@@ -310,10 +331,7 @@ def subscribe(team_id: str, channel_id: str, subscription_id: str | None = None)
             }
         )
         data = request("POST", "/subscriptions", json=payload)
-    expiry = convert_utc_to_system_timezone(get_datetime(data["expirationDateTime"])).replace(
-        tzinfo=None
-    )
-    return data["id"], expiry
+    return data["id"], local_time(data["expirationDateTime"])
 
 
 def ensure_subscriptions():

@@ -36,5 +36,10 @@ override_whitelisted_methods = {
 }
 
 scheduler_events = {
-    "cron": {"*/30 * * * *": ["smartops_teams_support.graph.ensure_subscriptions"]},
+    "cron": {
+        "*/30 * * * *": [
+            "smartops_teams_support.graph.ensure_subscriptions",
+            "smartops_teams_support.sync.catch_up",
+        ]
+    },
 }

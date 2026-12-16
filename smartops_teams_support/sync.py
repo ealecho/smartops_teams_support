@@ -1,5 +1,6 @@
 import html
 import re
+from datetime import timedelta
 
 import frappe
 from frappe import _
@@ -416,6 +417,44 @@ def process_notifications(items: list[dict]):
                 frappe.log_error(title="Teams notification processing failed")
     finally:
         frappe.set_user(previous_user)
+
+
+def catch_up():
+    """Every 30 minutes: tickets for posts Microsoft's notices missed (site update, outage, a failed job). Looks back
+    three days, never past the channel's first handled post, so a channel's old history does not become tickets."""
+    settings_doc = frappe.get_single(SETTINGS_DOCTYPE)
+    if not settings_doc.enabled or not settings_doc.get_password("refresh_token", raise_exception=False):
+        return
+    now = frappe.utils.now_datetime()
+    for channel in settings_doc.channels:
+        if not channel.enabled:
+            continue
+        where = {"team_id": channel.team_id, "channel_id": channel.channel_id}
+        first = frappe.db.get_value(LINK_DOCTYPE, where, "creation", order_by="creation asc")
+        if not first:
+            continue
+        try:
+            messages = graph.recent_messages(channel.team_id, channel.channel_id, max(first, now - timedelta(days=3)))
+        except Exception as exc:
+            graph.log_microsoft_error(f"Teams catch-up failed: {channel.channel_id}", exc)
+            continue
+        known = set(frappe.get_all(LINK_DOCTYPE, {**where, "message_id": ["in", [m["id"] for m in messages] or [""]]}, pluck="message_id"))
+        items = []
+        for m in messages:
+            sender = (m.get("from") or {}).get("user") or {}
+            if (
+                m["id"] in known
+                or m.get("messageType") != "message"
+                or m.get("deletedDateTime")
+                or sender.get("id") == settings_doc.connected_user_id
+                or graph.local_time(m["createdDateTime"]) > now - timedelta(minutes=10)  # its notice may still be on its way
+            ):
+                continue
+            resource = f"teams('{channel.team_id}')/channels('{channel.channel_id}')/messages('{m.get('replyToId') or m['id']}')"
+            if m.get("replyToId"):
+                resource += f"/replies('{m['id']}')"
+            items.append({"resource": resource, "resourceData": {"id": m["id"]}})
+        process_notifications(items)
 
 
 def on_ticket_insert(doc, method=None):
