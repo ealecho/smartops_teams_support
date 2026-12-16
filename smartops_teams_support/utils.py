@@ -1,4 +1,5 @@
 import html
+import json
 import re
 from datetime import timedelta
 from html.parser import HTMLParser
@@ -58,6 +59,31 @@ def parse_resource(resource: str):
     return team_id or team_alt, channel_id or channel_alt, message_id or message_alt
 
 
+def with_forwarded(message: dict) -> dict:
+    """The post with any message forwarded in it written out in its text. Teams sends a forward as an attachment
+    and leaves the post itself empty, so the question never reached the ticket. A forward that cannot be read, or
+    a post with nothing readable in it (a card, a voice note), says so on the ticket instead of arriving blank."""
+    body = dict(message.get("body") or {})
+    content = body.get("content") or ""
+    attachments = message.get("attachments") or []
+    for attachment in attachments:
+        if attachment.get("contentType") != "forwardedMessageReference":
+            continue
+        original = attachment.get("content") or {}
+        try:
+            original = json.loads(original) if isinstance(original, str) else original
+            text = original.get("originalMessageContent") or ""
+            sender = original.get("originalMessageSender") or {}
+        except (ValueError, AttributeError):
+            text, sender = "", {}
+        name = next((who.get("displayName") for who in sender.values() if isinstance(who, dict) and who.get("displayName")), None)
+        content += f"<p>Forwarded message from {html.escape(name or 'a colleague')}:</p>"
+        content += text if text_content(text) or "<img" in text else "<p>The text could not be read. Open the thread in Teams.</p>"
+    if not text_content(content) and "<img" not in content and any(a.get("contentType") != "reference" for a in attachments):
+        content += "<p>This post has no text SmartOps can read. Open the thread in Teams.</p>"
+    return {**message, "body": {**body, "content": content}}
+
+
 def ticket_subject(message: dict) -> str:
     """The post's Subject line if the sender filled it in, otherwise its first sentence, at most 80 characters."""
     value = text_content(message.get("subject") or "")
@@ -96,7 +122,7 @@ AREA_WORDS = {
     "Learning (LMS)": ["lms", "course", "courses", "lesson", "lessons", "quiz", "video", "videos"],
     "Login and access": ["login", "log", "password", "access", "permission", "locked", "sign"],
 }
-FORM_LINE_RE = re.compile(r"(?i)^(type|ticket type|area|country|document|link|requested by)\s*:")
+FORM_LINE_RE = re.compile(r"(?i)^(type|ticket type|area|country|document|link|requested by|forwarded message from [^:]*)\s*:")
 DOC_RE = re.compile(r"\b[A-Z]{2,}(?:-[A-Z0-9]+)*-\d{4}-\d{3,}\b|https?://\S+/app/\S+")
 PRIORITY_RE = re.compile(r"\bP([1-4])\b")
 

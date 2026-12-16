@@ -43,6 +43,39 @@ class TestUtils(TestCase):
         self.assertEqual(ticket_subject({"body": {"content": form}}), "Cannot approve the claim.")
 
 
+class TestForwarded(TestCase):
+    LUCY = ("<p>Hey SmartOps team, we've noticed that it's stopped giving us notifications for leave requests.</p>"
+            "<p>Can we turn this back on?</p>")
+
+    def post(self, content, body="<attachment id=\"1\"></attachment>", kind="forwardedMessageReference"):
+        from smartops_teams_support.utils import with_forwarded
+
+        return with_forwarded({"id": "9", "body": {"contentType": "html", "content": body},
+                               "attachments": [{"id": "1", "contentType": kind, "content": content}]})
+
+    def test_forwarded_text_and_sender_reach_the_ticket(self):
+        import json
+
+        original = {"originalMessageContent": self.LUCY,
+                    "originalMessageSender": {"application": None, "user": {"displayName": "Lucy Meredith"}}}
+        for content in (json.dumps(original), original):
+            message = self.post(content)
+            text = safe_html(message["body"]["content"])
+            self.assertIn("Forwarded message from Lucy Meredith:", text)
+            self.assertIn("Can we turn this back on?", text)
+            self.assertTrue(ticket_subject(message).startswith("Hey SmartOps team, we've noticed"))
+        self.assertEqual(ticket_subject(self.post(original, body="<p>Please help Lucy.</p>")), "Please help Lucy.")
+
+    def test_unreadable_post_says_so(self):
+        for content in ("not json", None, "[]", "{}"):
+            self.assertIn("could not be read", self.post(content)["body"]["content"])
+        self.assertIn("no text SmartOps can read", self.post("{}", kind="application/vnd.microsoft.card.adaptive")["body"]["content"])
+
+    def test_other_posts_are_unchanged(self):
+        self.assertEqual(self.post("{}", body="<p>Hello</p>", kind="messageReference")["body"]["content"], "<p>Hello</p>")
+        self.assertEqual(self.post(None, kind="reference")["body"]["content"], "<attachment id=\"1\"></attachment>")
+
+
 class TestTeamsHtml(TestCase):
     def test_reply_keeps_formatting_and_quote(self):
         from smartops_teams_support.utils import teams_html

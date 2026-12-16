@@ -9,7 +9,7 @@ import requests
 from frappe.utils import convert_utc_to_system_timezone, get_datetime, get_url, now_datetime
 from frappe.utils.password import set_encrypted_password
 
-from smartops_teams_support.utils import subscription_expiration
+from smartops_teams_support.utils import subscription_expiration, with_forwarded
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = (
@@ -172,14 +172,16 @@ def user(user_id: str):
 
 
 def notification_resource(resource: str):
-    return request("GET", "/" + resource.lstrip("/"))
+    return with_forwarded(request("GET", "/" + resource.lstrip("/")))
 
 
 def message(team_id: str, channel_id: str, message_id: str):
-    return request(
-        "GET",
-        f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages/"
-        f"{quote(message_id, safe='')}",
+    return with_forwarded(
+        request(
+            "GET",
+            f"/teams/{quote(team_id, safe='')}/channels/{quote(channel_id, safe='')}/messages/"
+            f"{quote(message_id, safe='')}",
+        )
     )
 
 
