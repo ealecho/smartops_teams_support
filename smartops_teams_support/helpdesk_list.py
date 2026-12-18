@@ -5,6 +5,8 @@
 - Extra columns on the requester's ticket list (/helpdesk/my-tickets): Priority, Type, First response, Resolution,
   Assigned to, from public/js/portal_list.js, which asks my_ticket_details for the values.
   Switch off with site config smartops_disable_hd_list_columns = 1.
+- A "SmartOps Home" link back to the desk (/app), from public/js/desk_link.js, for people who can use the desk.
+  Helpdesk 0.10 has no way back. Switch off with site config smartops_disable_hd_desk_link = 1.
 Frappe runs only the first page renderer that takes a path, so both live in this one."""
 
 import json
@@ -16,6 +18,8 @@ from helpdesk.utils import is_agent
 from smartops_teams_support.helpdesk_times import with_offset
 
 SCRIPT_VERSION = "20261217a"  # change with portal_list.js, so browsers fetch the new file
+with open(frappe.get_app_path("smartops_teams_support", "public", "js", "desk_link.js")) as f:
+    DESK_LINK = f"<script>{f.read()}</script>"
 THEME = """<style id="smartops-hd-theme">
 div.bg-gray-200:has(> div.container.h-screen) { background-color: #14532d; }
 #app input.form-input, #app input.border-gray-100, #app textarea, #app select { border-color: #2f855a !important; }
@@ -35,6 +39,8 @@ class HelpdeskListColumns(TemplatePage):
             out += THEME
         if not frappe.conf.get("smartops_disable_hd_list_columns"):
             out += f'<script src="/assets/smartops_teams_support/js/portal_list.js?v={SCRIPT_VERSION}" defer></script>'
+        if not frappe.conf.get("smartops_disable_hd_desk_link") and frappe.session.data.user_type == "System User":
+            out += DESK_LINK
         return out
 
     def render(self):

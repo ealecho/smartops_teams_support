@@ -25,6 +25,12 @@ override_doctype_class = {
     "HD Service Level Agreement": "smartops_teams_support.reply_times.SupportHoursSLA",
 }
 
+# Helpdesk on the desk's Apps screen (user menu > Apps); Helpdesk 0.10 does not add itself. /helpdesk opens the
+# agent list for agents and the person's own requests for everyone else.
+add_to_apps_screen = [
+    {"name": "helpdesk", "logo": "/assets/helpdesk/desk/favicon.svg", "title": "Helpdesk", "route": "/helpdesk"},
+]
+
 # requester's ticket list: extra columns (helpdesk_list.py)
 page_renderer = ["smartops_teams_support.helpdesk_list.HelpdeskListColumns"]
 
