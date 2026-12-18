@@ -22,6 +22,7 @@ doc_events = {
 
 override_doctype_class = {
     "HD Ticket": "smartops_teams_support.ticket.TeamsHDTicket",
+    "HD Service Level Agreement": "smartops_teams_support.reply_times.SupportHoursSLA",
 }
 
 # requester's ticket list: extra columns (helpdesk_list.py)
@@ -40,6 +41,7 @@ scheduler_events = {
         "*/30 * * * *": [
             "smartops_teams_support.graph.ensure_subscriptions",
             "smartops_teams_support.sync.catch_up",
-        ]
+        ],
+        "*/10 * * * *": ["smartops_teams_support.late.warn_late"],
     },
 }

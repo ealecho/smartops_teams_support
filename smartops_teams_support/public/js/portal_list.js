@@ -57,7 +57,16 @@
     "body.smartops-wide-list #app .w-96 { width: 17rem; } body.smartops-wide-list #app .w-32 { width: 7rem; }";
   document.head.appendChild(style);
 
+  // Helpdesk shows an answered request as "Awaiting reply", which reads as if the person is still waiting
+  function answered() {
+    if (!location.pathname.startsWith("/helpdesk/my-tickets")) return;
+    for (const e of document.querySelectorAll("#app span, #app div")) {
+      if (!e.childElementCount && e.textContent.trim() === "Awaiting reply") e.textContent = "Answered";
+    }
+  }
+
   function paint() {
+    answered();
     document.body.classList.toggle("smartops-wide-list", onList());
     if (!onList()) return;
     const links = rows();

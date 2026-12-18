@@ -15,7 +15,7 @@ from helpdesk.utils import is_agent
 
 from smartops_teams_support.helpdesk_times import with_offset
 
-SCRIPT_VERSION = "20261214d"  # change with portal_list.js, so browsers fetch the new file
+SCRIPT_VERSION = "20261217a"  # change with portal_list.js, so browsers fetch the new file
 THEME = """<style id="smartops-hd-theme">
 div.bg-gray-200:has(> div.container.h-screen) { background-color: #14532d; }
 #app input.form-input, #app input.border-gray-100, #app textarea, #app select { border-color: #2f855a !important; }

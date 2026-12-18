@@ -46,6 +46,13 @@ def install():
                     "read_only": 1,
                     "insert_after": "teams_root_message_id",
                 },
+                {
+                    "fieldname": "custom_raised_for",
+                    "label": "Raise for (blank = yourself)",
+                    "fieldtype": "Link",
+                    "options": "User",
+                    "insert_after": "raised_by",
+                },
             ]
         },
         update=True,

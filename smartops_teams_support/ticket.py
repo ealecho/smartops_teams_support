@@ -13,6 +13,23 @@ from smartops_teams_support.sync import LINK_DOCTYPE, mention, ticket_link
 
 
 class TeamsHDTicket(HDTicket):
+    def before_insert(self):
+        """Support raises a request for somebody who cannot log in: it belongs to that person, who sees and follows it."""
+        if self.get("custom_raised_for") and is_agent():
+            self.raised_by = self.owner = self.custom_raised_for
+
+    def before_validate(self):
+        """A new type brings its own priority (the P1-P4 in its name); Helpdesk then works out the due times again.
+        Helpdesk sets the priority from the type only on a new ticket. Off: site config smartops_disable_type_priority."""
+        if (
+            not self.is_new()
+            and self.has_value_changed("ticket_type")
+            and not self.has_value_changed("priority")
+            and not frappe.conf.get("smartops_disable_type_priority")
+        ):
+            self.priority = frappe.get_cached_value("HD Ticket Type", self.ticket_type, "priority") or self.priority
+        super().before_validate()
+
     def on_communication_update(self, c):
         """A new message from the person reopens an answered, resolved or closed ticket. Helpdesk refuses messages on
         closed or rated tickets: a Teams reply was lost without a word, a portal reply ended in an error."""

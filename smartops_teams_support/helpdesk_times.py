@@ -12,7 +12,9 @@ import frappe
 from frappe.utils import get_system_timezone
 from helpdesk.extends import client
 from helpdesk.helpdesk.doctype.hd_ticket import api as ticket_api
+from helpdesk.utils import is_agent
 
+AGENT_PANEL_HIDES = ("ticket_type", "priority", "custom_raised_for")
 NAIVE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$")
 
 
@@ -37,7 +39,11 @@ def with_offset(value):
 
 @frappe.whitelist()
 def get_one(name):
-    return with_offset(ticket_api.get_one(name))
+    data = ticket_api.get_one(name)
+    if is_agent():  # Helpdesk's own panel already shows type and priority; "for" is only read when the request is made
+        template = data["template"]
+        template["fields"] = [f for f in template["fields"] if f.fieldname not in AGENT_PANEL_HIDES]
+    return with_offset(data)
 
 
 @frappe.whitelist()
